@@ -25,6 +25,10 @@
     (document.body || document.documentElement).appendChild(d);
   });
 </script>
+<link rel="preconnect" href="https://script.google.com">
+<link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+<link rel="preconnect" href="https://drive.google.com">
+<link rel="preconnect" href="https://lh3.googleusercontent.com">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap">
@@ -108,7 +112,6 @@ img{max-width:100%}
 *,*::before,*::after{box-sizing:border-box}
 html{height:100%;background:var(--navy)}
 body{min-height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
-html:has(dialog[open]){overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
 button{cursor:pointer}
 button:disabled{cursor:not-allowed}
@@ -177,7 +180,10 @@ h1,h2,h3{text-wrap:balance}
 /* ---------- item cards ---------- */
 .items{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));margin-top:10px}
 .group-h+.items{margin-top:0}
-.item{display:grid;grid-template-columns:minmax(0,1fr) auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-1);overflow:hidden}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-1);overflow:hidden;content-visibility:auto;contain-intrinsic-size:auto 120px}
+.pending-dot{display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--warn);vertical-align:middle;animation:pend 1s ease-in-out infinite alternate}
+@keyframes pend{from{opacity:.35}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.pending-dot{animation:none}}
 .item-open{display:flex;gap:12px;align-items:flex-start;min-width:0;padding:12px 8px 12px 12px;border:0;background:transparent;text-align:left}
 .item-open:hover{background:var(--surface-2)}
 .thumb{flex:none;display:grid;place-items:center;overflow:hidden;border-radius:10px;background:var(--surface-3);color:var(--muted)}
@@ -277,6 +283,12 @@ dialog.sheet[open]{animation:sheet-up .24s cubic-bezier(.2,.8,.2,1)}
 /* detail */
 .d-photo{display:grid;place-items:center;aspect-ratio:4/3;max-width:100%;max-height:42vh;width:100%;border-radius:16px;overflow:hidden;background:var(--surface-3);color:var(--muted)}
 .d-photo img{width:100%;height:100%;object-fit:contain}
+.d-photo.pic{position:relative;aspect-ratio:auto;height:min(30vh,240px);max-height:none;padding:0;border:0;cursor:zoom-in;background:var(--surface-3) center/cover no-repeat}
+.d-photo.pic img{position:relative}
+.d-photo.pic .zoom-hint{position:absolute;right:8px;bottom:8px;display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;font-weight:600}
+.lightbox{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.88);cursor:zoom-out}
+.lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#222 center/contain no-repeat}
+.lightbox .lb-close{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:24px;line-height:1}
 .d-photo.empty{aspect-ratio:auto;height:128px;gap:6px;align-content:center;font-size:14px;font-weight:500}
 .d-photo.add{position:relative;border:1.5px dashed var(--line-2);background:var(--surface-2);color:var(--ink-2);cursor:pointer}
 .file-cover{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
@@ -728,7 +740,7 @@ function recompute() {
       const en = {
         id: eid, itemId: id, type: TYPE[e.type] ? e.type : 'in', qty: Number(e.qty) || 0, at: Number(e.at) || 0,
         by: str(e.by), to: str(e.to), from: str(e.from), person: str(e.person), note: str(e.note),
-        count: e.count == null || !Number.isFinite(Number(e.count)) ? null : Number(e.count), void: !!e.void,
+        count: e.count == null || !Number.isFinite(Number(e.count)) ? null : Number(e.count), void: !!e.void, pending: !!e.pending,
       };
       entries.push(en);
       if (!en.void) qty += delta(en);
@@ -765,7 +777,7 @@ const catKey = i => (i.cat && S.cats[i.cat] ? i.cat : '_none');
 /* ================= backend: Google Apps Script web app ================= */
 const API_URL = /^https:\/\/script\.google(usercontent)?\.com\//.test(window.HQ_API_URL || '') ? window.HQ_API_URL : '';
 let busyWrites = 0, pollTimer = 0, syncing = false;
-async function api(action, payload, auth) {
+async function api(action, payload, auth, beforeApply) {
   const a = auth || S.auth;
   if (!API_URL) throw { code: 'no_api' };
   const started = Date.now();
@@ -776,14 +788,28 @@ async function api(action, payload, auth) {
   try { data = await res.json(); } catch (e) { throw { code: 'server' }; }
   if (!data || !data.ok) throw { code: (data && data.error) || 'server', message: data && data.message };
   // a poll that started before the latest write finished would roll the screen back: skip it
+  if (beforeApply) beforeApply(data);
   if (data.state && !(action === 'state' && started < S.lastWriteDone)) applyState(data.state);
   return data;
 }
-function applyState(st) {
+// optimistic writes: entries shown at once and sent in the background; re-applied on top of every server state until confirmed
+const pending = new Map(); // localId -> { itemId, e }
+function injectPending(m) {
+  for (const [lid, p] of pending) { const d = m.get(p.itemId); if (d) d.log = Object.assign({}, d.log, { [lid]: p.e }); }
+}
+const isLocalId = id => /^p\./.test(id);
+let lastSig = '';
+function applyState(st, fromCache) {
+  // same data as last time (most polls): keep the screen as it is, no re-render
+  const sig = JSON.stringify([st.items, st.log, st.cats, st.locs]);
+  if (sig === lastSig && !pending.size) { S.syncedAt = Date.now(); return; }
+  lastSig = sig;
+  if (!fromCache) { try { localStorage.setItem('hqstock.cache', JSON.stringify(st)); } catch (e) { /* cache is optional */ } }
   const logs = {};
   for (const e of st.log || []) (logs[e.itemId] = logs[e.itemId] || {})[e.id] = e;
   const m = new Map();
   for (const it of st.items || []) m.set(it.id, Object.assign({}, it, { log: logs[it.id] || {} }));
+  injectPending(m);
   S.raw = m;
   S.cats = st.cats && typeof st.cats === 'object' ? st.cats : {};
   S.sheetUrl = str(st.sheetUrl);
@@ -794,11 +820,11 @@ function applyState(st) {
   recompute();
   scheduleRender();
 }
-async function mutate(action, payload) {
+async function mutate(action, payload, beforeApply) {
   if (!canWrite()) throw { code: 'read_only' };
   busyWrites++;
   try {
-    const r = await api(action, payload);
+    const r = await api(action, payload, null, beforeApply);
     S.lastWriteDone = Date.now();
     return r;
   } finally { busyWrites--; }
@@ -808,18 +834,27 @@ async function connect() {
   S.auth = store.get('auth', null);
   if (!S.auth || !S.auth.name || !S.auth.pin) { S.conn = 'login'; renderAll(); showGate(''); return; }
   S.me = S.auth.name;
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem('hqstock.cache') || 'null'); } catch (e) { cached = null; }
+  if (cached && cached.items && S.conn !== 'ok') {
+    applyState(cached, true);
+    S.conn = 'ok'; S.connWarn = false;
+    renderAll();
+  }
   try {
     await api('state');
     S.conn = 'ok'; S.connWarn = false;
     renderAll();
     startPolling();
   } catch (e) {
+    if (cached && e.code !== 'bad_pin' && e.code !== 'no_name') { S.connWarn = true; renderAll(); startPolling(); return; }
     if (e.code === 'bad_pin' || e.code === 'no_name') { logout('PIN ของทีมเปลี่ยนแล้ว ใส่ PIN ใหม่'); return; }
     S.conn = 'error'; S.connErr = e;
     renderAll();
     setTimeout(connect, 10000);
   }
 }
+window.addEventListener('beforeunload', e => { if (busyWrites) { e.preventDefault(); e.returnValue = ''; } });
 function startPolling() { clearInterval(pollTimer); pollTimer = setInterval(sync, 20000); }
 async function sync() {
   if (syncing || document.hidden || S.conn !== 'ok' || busyWrites) return;
@@ -845,6 +880,8 @@ function logout(msg) {
   clearInterval(pollTimer);
   closeSheets();
   store.set('auth', null);
+  try { localStorage.removeItem('hqstock.cache'); } catch (e) { /* optional */ }
+  lastSig = '';
   S.auth = null; S.me = null; S.conn = 'login';
   S.raw = new Map(); S.itemsReady = false; recompute();
   renderAll();
@@ -1135,7 +1172,7 @@ function histRow(e) {
     + `<span class="hico ${e.type}">${svg(t.icon, 19)}</span>`
     + `<button type="button" class="hmain" data-act="open"><span class="h-name">${esc(i.name)}${i.deleted ? ' <span class="tag-mini">ลบแล้ว</span>' : ''}</span>`
     + `<span class="h-type">${t.label}${e.type === 'out' && e.to ? ` → ${esc(e.to)}` : ''}${rest.length ? ' · ' + rest.join(' · ') : ''}</span>`
-    + `<span class="h-meta">${D_TIME.format(e.at)} · โดย <span data-uid="${esc(e.by)}">—</span>${e.void ? ' · <span class="void-tag">ยกเลิกแล้ว</span>' : ''}</span></button>`
+    + `<span class="h-meta">${D_TIME.format(e.at)} · โดย <span data-uid="${esc(e.by)}">—</span>${e.void ? ' · <span class="void-tag">ยกเลิกแล้ว</span>' : ''}${e.pending ? ' · กำลังบันทึก<span class="pending-dot" aria-hidden="true"></span>' : ''}</span></button>`
     + `<div class="hside"><div class="hq"><span class="h-qty num">${e.type === 'adj' && d === 0 ? '±0' : fmtSigned(d)}</span><span class="h-unit">${esc(i.unit)}</span></div>`
     + (!canWrite() ? '' : e.void ? '<span class="kebab-space" aria-hidden="true"></span>' : `<button type="button" class="icon-btn sm" data-act="h-more" aria-label="ตัวเลือกของรายการนี้" aria-expanded="${confirming}">${svg('more', 18)}</button>`)
     + '</div>'
@@ -1446,6 +1483,7 @@ let appH = 0;
 function setAppH(force) {
   const h = Math.round(Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0));
   if (!h) return;
+  if (h === appH) return; // iOS fires resize while the toolbar collapses: avoid restyling the page for nothing
   if (force || !isTyping() || h > appH) { appH = h; document.documentElement.style.setProperty('--app-h', h + 'px'); }
 }
 setAppH(true);
@@ -1506,7 +1544,7 @@ function closeSheets() {
   document.documentElement.classList.remove('sheet-open');
   sheetEl.innerHTML = '';
 }
-sheetEl.addEventListener('cancel', e => { e.preventDefault(); backSheet(); });
+sheetEl.addEventListener('cancel', e => { e.preventDefault(); const lb = sheetEl.querySelector('.lightbox'); if (lb) { lb.remove(); return; } backSheet(); });
 sheetEl.addEventListener('close', () => { if (stack.length) closeSheets(); });
 sheetEl.addEventListener('click', e => {
   if (e.target !== sheetEl) return;
@@ -1555,7 +1593,7 @@ SHEETS.detail = {
     const st = status(i), w = canWrite() && !i.deleted;
     let photo;
     if (p.uploading) photo = `<div class="d-photo empty">${svg('camera', 28, 1.7)}<span>กำลังอัปโหลดรูป…</span></div>`;
-    else if (i.photo) photo = `<div class="d-photo"><img src="${esc(photoUrl(i.photo, 1400))}" alt="รูป ${esc(i.name)}" referrerpolicy="no-referrer"></div>`;
+    else if (i.photo) photo = `<button type="button" class="d-photo pic" data-act="zoom" aria-label="ดูรูปขนาดใหญ่" style="background-image:url('${esc(photoUrl(i.photo, 240))}')"><img src="${esc(photoUrl(i.photo, 800))}" alt="รูป ${esc(i.name)}" decoding="async" referrerpolicy="no-referrer"><span class="zoom-hint">แตะเพื่อขยาย</span></button>`;
     else if (w) photo = `<label class="d-photo empty add">${svg('camera', 28, 1.7)}<span>เพิ่มรูป</span><input type="file" accept="image/*" class="file-cover" data-photo="detail" aria-label="ถ่ายหรือเลือกรูปของรายการนี้"></label>`;
     else photo = `<div class="d-photo empty">${svg('image', 28, 1.6)}<span>ยังไม่มีรูป</span></div>`;
     const tags = `<div class="d-tags"><span class="ch-badge">${esc(chName(i.ch))}</span><span class="cat-badge">${esc(catName(i.cat))}</span>${i.code ? `<span class="code">${esc(i.code)}</span>` : ''}${i.loc ? `<span class="bin">${esc(i.loc)}</span>` : ''}</div>`;
@@ -1667,26 +1705,67 @@ async function saveMove(p) {
   }
   const note = str(p.note).trim();
   if (note) entry.note = note.slice(0, 300);
-  p.saving = true; p.err = ''; movePreview(p);
-  try {
-    const res = await mutate('move', { id: i.id, entry });
-    const eid = res.entryId;
-    if (p.type === 'adj') entry.qty = res.delta;
-    p.saving = false;
-    backSheet();
-    const msg = p.type === 'adj'
-      ? (entry.qty === 0 ? `ตรวจนับ ${i.name} ตรงยอด` : `ปรับยอด ${i.name} เป็น ${fmt(entry.count)} ${i.unit}`)
-      : `${TYPE[p.type].label} ${fmt(entry.qty)} ${i.unit} · ${i.name}`;
-    toast(msg, { label: 'เลิกทำ', fn: () => voidEntry(i.id, eid) });
-  } catch (e) {
-    p.saving = false; p.err = errMsg(e); movePreview(p);
-  }
+  // show it right away; the Sheet catches up in the background
+  const lid = 'p.' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const e = Object.assign({}, entry, { at: Date.now(), by: S.me || '', void: false, pending: true });
+  if (p.type !== 'adj') delete e.count;
+  pending.set(lid, { itemId: i.id, e });
+  addLocalEntry(i.id, lid, e);
+  backSheet();
+  const msg = p.type === 'adj'
+    ? (entry.qty === 0 ? `ตรวจนับ ${i.name} ตรงยอด` : `ปรับยอด ${i.name} เป็น ${fmt(entry.count)} ${i.unit}`)
+    : `${TYPE[p.type].label} ${fmt(entry.qty)} ${i.unit} · ${i.name}`;
+  toast(msg, { label: 'เลิกทำ', fn: () => voidEntry(i.id, lid) });
+  const sent = Object.assign({}, entry);
+  if (p.type === 'adj') delete sent.qty;
+  const job = mutate('move', { id: i.id, entry: sent }, data => { pending.delete(lid); if (data && data.entryId) confirmed.set(lid, data.entryId); });
+  jobs.set(lid, job);
+  try { await job; } catch (err) {
+    pending.delete(lid);
+    removeLocalEntry(i.id, lid);
+    toast(`บันทึกไม่สำเร็จ ยอดของ ${i.name} ถูกคืนค่าแล้ว: ${errMsg(err)}`);
+  } finally { jobs.delete(lid); }
+  if (!pending.size) setTimeout(sync, 50); // the Sheet may have changed under us: refresh
+}
+const confirmed = new Map(); // localId -> real log id
+const jobs = new Map();      // localId -> request in flight
+function addLocalEntry(itemId, eid, e) {
+  const d = S.raw.get(itemId);
+  if (!d) return;
+  d.log = Object.assign({}, d.log, { [eid]: e });
+  recompute(); scheduleRender();
+}
+function removeLocalEntry(itemId, eid) {
+  const d = S.raw.get(itemId);
+  if (!d || !d.log || !d.log[eid]) return;
+  const log = Object.assign({}, d.log); delete log[eid]; d.log = log;
+  recompute(); scheduleRender();
+}
+function setLocalVoid(itemId, eid, v) {
+  const d = S.raw.get(itemId);
+  if (!d || !d.log || !d.log[eid]) return false;
+  d.log = Object.assign({}, d.log, { [eid]: Object.assign({}, d.log[eid], { void: v }) });
+  const pe = pending.get(eid); if (pe) pe.e = Object.assign({}, pe.e, { void: v });
+  recompute(); scheduleRender();
+  return true;
 }
 async function voidEntry(itemId, eid) {
+  // undo shows at once; if the entry is still being saved, wait for its real id first
+  setLocalVoid(itemId, eid, true);
+  toast('ยกเลิกรายการแล้ว ยอดคงเหลือคำนวณใหม่');
   try {
+    if (isLocalId(eid)) {
+      if (jobs.has(eid)) { try { await jobs.get(eid); } catch (e) { return; } }
+      const real = confirmed.get(eid);
+      if (!real) return;
+      eid = real;
+      setLocalVoid(itemId, eid, true);
+    }
     await mutate('void', { logId: eid });
-    toast('ยกเลิกรายการแล้ว ยอดคงเหลือคำนวณใหม่');
-  } catch (e) { toast(errMsg(e)); }
+  } catch (e) {
+    setLocalVoid(itemId, eid, false);
+    toast('ยกเลิกไม่สำเร็จ: ' + errMsg(e));
+  }
 }
 
 /* ---- add / edit item ---- */
@@ -1985,6 +2064,16 @@ document.addEventListener('click', e => {
     case 'settings': openSheet('settings', { newCat: '', newLoc: '' }); break;
     case 'm-save': if (s && s.kind === 'move') saveMove(s.props); break;
     case 'f-save': if (s && s.kind === 'form') saveForm(s.props); break;
+    case 'zoom': {
+      const s0 = top(), it = s0 && S.byId.get(s0.props.id);
+      if (!it || !it.photo) break;
+      const lb = document.createElement('div');
+      lb.className = 'lightbox';
+      lb.innerHTML = `<img src="${esc(photoUrl(it.photo, 1600))}" alt="รูป ${esc(it.name)}" style="background-image:url('${esc(photoUrl(it.photo, 800))}')" referrerpolicy="no-referrer"><button type="button" class="lb-close" aria-label="ปิดรูป">×</button>`;
+      lb.addEventListener('click', ev => { ev.stopPropagation(); lb.remove(); });
+      sheetEl.appendChild(lb);
+      break;
+    }
     case 'f-rmphoto':
       if (s && s.kind === 'form') {
         saveFormFields(s.props);
