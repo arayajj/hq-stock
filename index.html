@@ -859,7 +859,25 @@ async function connect() {
 }
 window.addEventListener('beforeunload', e => { if (busyWrites) { e.preventDefault(); e.returnValue = ''; } });
 function startPolling() { clearInterval(pollTimer); pollTimer = setInterval(sync, 20000); }
+// an open tab (Safari especially) keeps running the old copy after an update: offer a reload
+const BUILD = '6d10e54807';
+let verCheckedAt = 0, verNoticed = false;
+async function checkVersion() {
+  if (/^__/.test(BUILD) || Date.now() - verCheckedAt < 60000) return;
+  verCheckedAt = Date.now();
+  if (verNoticed) { if (toastEl.hidden) noticeUpdate(); return; }
+  try {
+    const t = await (await fetch('./?v=' + Date.now(), { cache: 'no-store' })).text();
+    const m = t.match(/const BUILD = '([^']+)'/);
+    if (!m || m[1] === BUILD || /^__/.test(m[1])) return;
+    verNoticed = true;
+    noticeUpdate();
+  } catch (e) { /* offline: try again later */ }
+}
+window.__hqCheckVersion = () => { verCheckedAt = 0; return checkVersion(); }; // for tests
+const noticeUpdate = () => toast('มีแอปเวอร์ชันใหม่ แตะโหลดใหม่เพื่ออัปเดต', { label: 'โหลดใหม่', fn: () => location.reload() }, 600000);
 async function sync() {
+  checkVersion();
   if (syncing || document.hidden || S.conn !== 'ok' || busyWrites) return;
   syncing = true;
   try {
@@ -1465,7 +1483,7 @@ function exportCsv(kind) {
 const toastEl = $('#toast');
 const sheetEl = $('#sheet');
 let toastTimer = 0;
-function toast(msg, action) {
+function toast(msg, action, ms) {
   clearTimeout(toastTimer);
   toastEl.innerHTML = `<span class="toast-msg"></span>${action ? `<button type="button" class="toast-act">${esc(action.label)}</button>` : ''}`;
   toastEl.firstChild.textContent = msg;
@@ -1474,7 +1492,7 @@ function toast(msg, action) {
   if (toastEl.parentElement !== host) host.appendChild(toastEl);
   toastEl.classList.toggle('in-sheet', host === sheetEl);
   toastEl.hidden = false;
-  toastTimer = setTimeout(hideToast, action ? 6500 : 3200);
+  toastTimer = setTimeout(hideToast, ms || (action ? 6500 : 3200));
 }
 function hideToast() { toastEl.hidden = true; }
 
