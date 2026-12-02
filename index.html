@@ -286,8 +286,11 @@ dialog.sheet[open]{animation:sheet-up .24s cubic-bezier(.2,.8,.2,1)}
 .d-photo.pic{position:relative;aspect-ratio:auto;height:min(30vh,240px);max-height:none;padding:0;border:0;cursor:zoom-in;background:var(--surface-3) center/cover no-repeat}
 .d-photo.pic img{position:relative}
 .d-photo.pic .zoom-hint{position:absolute;right:8px;bottom:8px;display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;font-weight:600}
-.lightbox{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.88);cursor:zoom-out}
-.lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#222 center/contain no-repeat}
+/* the photo viewer is its own full-screen dialog, above the sheet (a fixed box inside the sheet gets clipped by it on iOS) */
+dialog.lightbox{position:fixed;inset:0;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;margin:0;padding:0;border:0;background:#000;color:#fff;cursor:zoom-out;overflow:hidden;overscroll-behavior:contain}
+dialog.lightbox[open]{display:flex;align-items:center;justify-content:center}
+dialog.lightbox::backdrop{background:rgba(0,0,0,.6)}
+.lightbox img{display:block;flex:none;width:auto;height:auto;max-width:calc(100vw - 24px);max-height:calc(100vh - 120px);max-height:calc(100dvh - 120px);object-fit:contain;border-radius:8px;background:#222 center/contain no-repeat}
 .lightbox .lb-close{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:24px;line-height:1}
 .d-photo.empty{aspect-ratio:auto;height:128px;gap:6px;align-content:center;font-size:14px;font-weight:500}
 .d-photo.add{position:relative;border:1.5px dashed var(--line-2);background:var(--surface-2);color:var(--ink-2);cursor:pointer}
@@ -955,7 +958,7 @@ const blobToBase64 = b => new Promise((resolve, reject) => {
 });
 async function encodePhoto(file) {
   const img = await decodeImage(file);
-  const blob = await encodeJpeg(img, 1400, 0.8);
+  const blob = await encodeJpeg(img, 1200, 0.75); // smaller upload = faster save; still sharp on phones
   if (typeof img.close === 'function') { try { img.close(); } catch (e) { /* ignore */ } }
   return { mime: 'image/jpeg', data: await blobToBase64(blob) };
 }
@@ -1544,7 +1547,7 @@ function closeSheets() {
   document.documentElement.classList.remove('sheet-open');
   sheetEl.innerHTML = '';
 }
-sheetEl.addEventListener('cancel', e => { e.preventDefault(); const lb = sheetEl.querySelector('.lightbox'); if (lb) { lb.remove(); return; } backSheet(); });
+sheetEl.addEventListener('cancel', e => { e.preventDefault(); backSheet(); });
 sheetEl.addEventListener('close', () => { if (stack.length) closeSheets(); });
 sheetEl.addEventListener('click', e => {
   if (e.target !== sheetEl) return;
@@ -2067,11 +2070,15 @@ document.addEventListener('click', e => {
     case 'zoom': {
       const s0 = top(), it = s0 && S.byId.get(s0.props.id);
       if (!it || !it.photo) break;
-      const lb = document.createElement('div');
+      const lb = document.createElement('dialog');
       lb.className = 'lightbox';
-      lb.innerHTML = `<img src="${esc(photoUrl(it.photo, 1600))}" alt="รูป ${esc(it.name)}" style="background-image:url('${esc(photoUrl(it.photo, 800))}')" referrerpolicy="no-referrer"><button type="button" class="lb-close" aria-label="ปิดรูป">×</button>`;
-      lb.addEventListener('click', ev => { ev.stopPropagation(); lb.remove(); });
-      sheetEl.appendChild(lb);
+      lb.setAttribute('aria-label', 'รูป ' + it.name);
+      lb.innerHTML = `<img src="${esc(photoUrl(it.photo, 1200))}" alt="รูป ${esc(it.name)}" style="background-image:url('${esc(photoUrl(it.photo, 800))}')" referrerpolicy="no-referrer"><button type="button" class="lb-close" aria-label="ปิดรูป">×</button>`;
+      const shut = () => { if (lb.open) lb.close(); lb.remove(); };
+      lb.addEventListener('click', ev => { ev.stopPropagation(); shut(); });
+      lb.addEventListener('cancel', ev => { ev.preventDefault(); shut(); });
+      document.body.appendChild(lb);
+      lb.showModal();
       break;
     }
     case 'f-rmphoto':
