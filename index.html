@@ -180,7 +180,7 @@ h1,h2,h3{text-wrap:balance}
 /* ---------- item cards ---------- */
 .items{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));margin-top:10px}
 .group-h+.items{margin-top:0}
-.item{display:grid;grid-template-columns:minmax(0,1fr) auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-1);overflow:hidden;content-visibility:auto;contain-intrinsic-size:auto 120px}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-1);overflow:hidden}
 .pending-dot{display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--warn);vertical-align:middle;animation:pend 1s ease-in-out infinite alternate}
 @keyframes pend{from{opacity:.35}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.pending-dot{animation:none}}
@@ -287,10 +287,10 @@ dialog.sheet[open]{animation:sheet-up .24s cubic-bezier(.2,.8,.2,1)}
 .d-photo.pic img{position:relative}
 .d-photo.pic .zoom-hint{position:absolute;right:8px;bottom:8px;display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;font-weight:600}
 /* the photo viewer is its own full-screen dialog, above the sheet (a fixed box inside the sheet gets clipped by it on iOS) */
-dialog.lightbox{position:fixed;inset:0;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;margin:0;padding:0;border:0;background:#000;color:#fff;cursor:zoom-out;overflow:hidden;overscroll-behavior:contain}
+dialog.lightbox{position:fixed;z-index:1000;top:0;right:0;bottom:0;left:0;width:100%;max-width:none;height:100%;max-height:none;margin:0;padding:0;border:0;background:#000;color:#fff;cursor:zoom-out;overflow:hidden;overscroll-behavior:contain}
 dialog.lightbox[open]{display:flex;align-items:center;justify-content:center}
 dialog.lightbox::backdrop{background:rgba(0,0,0,.6)}
-.lightbox img{display:block;flex:none;width:auto;height:auto;max-width:calc(100vw - 24px);max-height:calc(100vh - 120px);max-height:calc(100dvh - 120px);object-fit:contain;border-radius:8px;background:#222 center/contain no-repeat}
+.lightbox img{display:block;flex:none;width:auto;height:auto;max-width:calc(100vw - 24px);max-height:calc(100vh - 120px);object-fit:contain;border-radius:8px;background:#222 center/contain no-repeat}
 .lightbox .lb-close{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:24px;line-height:1}
 .d-photo.empty{aspect-ratio:auto;height:128px;gap:6px;align-content:center;font-size:14px;font-weight:500}
 .d-photo.add{position:relative;border:1.5px dashed var(--line-2);background:var(--surface-2);color:var(--ink-2);cursor:pointer}
@@ -860,7 +860,7 @@ async function connect() {
 window.addEventListener('beforeunload', e => { if (busyWrites) { e.preventDefault(); e.returnValue = ''; } });
 function startPolling() { clearInterval(pollTimer); pollTimer = setInterval(sync, 20000); }
 // an open tab (Safari especially) keeps running the old copy after an update: offer a reload
-const BUILD = '6d10e54807';
+const BUILD = '5c8931e466';
 let verCheckedAt = 0, verNoticed = false;
 async function checkVersion() {
   if (/^__/.test(BUILD) || Date.now() - verCheckedAt < 60000) return;
@@ -875,7 +875,7 @@ async function checkVersion() {
   } catch (e) { /* offline: try again later */ }
 }
 window.__hqCheckVersion = () => { verCheckedAt = 0; return checkVersion(); }; // for tests
-const noticeUpdate = () => toast('มีแอปเวอร์ชันใหม่ แตะโหลดใหม่เพื่ออัปเดต', { label: 'โหลดใหม่', fn: () => location.reload() }, 600000);
+const noticeUpdate = () => toast('มีแอปเวอร์ชันใหม่ แตะโหลดใหม่เพื่ออัปเดต', { label: 'โหลดใหม่', fn: () => location.replace(location.pathname + '?v=' + Date.now().toString(36)) }, 600000);
 async function sync() {
   checkVersion();
   if (syncing || document.hidden || S.conn !== 'ok' || busyWrites) return;
@@ -1101,10 +1101,22 @@ function renderStock() {
       const label = byCh ? chName(k) : (k === '_none' ? 'ไม่ระบุหมวด' : catName(k));
       h += `<h2 class="group-h${byCh ? ' ch' : ''}"><span>${esc(label)}</span><span class="num">${fmt(arr.length)} รายการ</span></h2><div class="items">${arr.map(i => itemCard(i, byCh)).join('')}</div>`;
     }
-    listEl.innerHTML = h;
+    setList(listEl, h);
   } else {
-    listEl.innerHTML = `<div class="items">${list.map(i => itemCard(i, true)).join('')}</div>`;
+    setList(listEl, `<div class="items">${list.map(i => itemCard(i, true)).join('')}</div>`);
   }
+}
+// Re-drawing the list must not make photos blink or the scroll jump on iPhone:
+// skip it when nothing changed, and move already-loaded photos into the new cards.
+let listHtml = '', listFirst = null;
+function setList(el, html) {
+  if (html === listHtml && listFirst && el.firstElementChild === listFirst) return; // same cards still on screen
+  const keep = new Map();
+  for (const img of el.querySelectorAll('img')) if (img.complete && img.naturalWidth && !keep.has(img.getAttribute('src'))) keep.set(img.getAttribute('src'), img);
+  el.innerHTML = html;
+  listHtml = html; listFirst = el.firstElementChild;
+  if (!keep.size) return;
+  for (const img of el.querySelectorAll('img')) { const old = keep.get(img.getAttribute('src')); if (old) { keep.delete(img.getAttribute('src')); img.replaceWith(old); } }
 }
 function itemCard(i, showCat) {
   const st = status(i);
@@ -2092,11 +2104,22 @@ document.addEventListener('click', e => {
       lb.className = 'lightbox';
       lb.setAttribute('aria-label', 'รูป ' + it.name);
       lb.innerHTML = `<img src="${esc(photoUrl(it.photo, 1200))}" alt="รูป ${esc(it.name)}" style="background-image:url('${esc(photoUrl(it.photo, 800))}')" referrerpolicy="no-referrer"><button type="button" class="lb-close" aria-label="ปิดรูป">×</button>`;
-      const shut = () => { if (lb.open) lb.close(); lb.remove(); };
+      const shut = () => { if (lb.open && lb.close) lb.close(); else window.removeEventListener('resize', fit); lb.remove(); };
       lb.addEventListener('click', ev => { ev.stopPropagation(); shut(); });
       lb.addEventListener('cancel', ev => { ev.preventDefault(); shut(); });
+      // size from the real screen in pixels: works the same on every iOS version, in Safari and from the Home Screen
+      const img = lb.querySelector('img');
+      const fit = () => {
+        const w = Math.round((window.visualViewport && window.visualViewport.width) || window.innerWidth || document.documentElement.clientWidth);
+        const h = Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight || document.documentElement.clientHeight);
+        lb.style.width = w + 'px'; lb.style.height = h + 'px';
+        img.style.maxWidth = (w - 24) + 'px'; img.style.maxHeight = Math.max(120, h - 120) + 'px';
+      };
+      fit();
+      window.addEventListener('resize', fit);
+      lb.addEventListener('close', () => window.removeEventListener('resize', fit));
       document.body.appendChild(lb);
-      lb.showModal();
+      if (typeof lb.showModal === 'function') lb.showModal(); else lb.setAttribute('open', '');
       break;
     }
     case 'f-rmphoto':
